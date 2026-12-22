@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Jaringan Karakter — Prophet Song (Paul Lynch)</title>
+  <title>Jaringan Karakter & Timeline — Prophet Song (Paul Lynch)</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <h1>Prophet Song — Peta Jaringan Karakter</h1>
-      <p>Visualisasi relasi 28 tokoh dalam novel karya Paul Lynch (2023)</p>
+      <h1>Prophet Song — Peta Jaringan & Timeline</h1>
+      <p>Visualisasi relasi 28 tokoh & alur peristiwa dalam novel karya Paul Lynch (2023)</p>
     </div>
     <div class="controls">
       <input
@@ -29,14 +29,32 @@
     <section class="graph-stage" aria-label="Graf jaringan karakter">
       <svg id="networkSvg" role="img" aria-label="Graf interaktif relasi tokoh Prophet Song"></svg>
       <div class="hint">
-        Seret simpul untuk mengatur posisi · Gulir untuk zoom · Klik tokoh untuk melihat detail dan relasi langsung
+        Seret simpul untuk mengatur posisi · Gulir untuk zoom · Klik tokoh untuk detail · Klik peristiwa di Timeline untuk menyorot tokoh terkait
       </div>
     </section>
 
-    <aside id="detailPanel" class="detail-panel" aria-live="polite">
-      <div class="empty-state">
-        <h2>Pilih salah satu tokoh</h2>
-        <p>Klik simpul pada graf atau cari nama di atas untuk membaca latar belakang, status, perkembangan cerita, serta daftar hubungannya dengan tokoh lain.</p>
+    <aside class="detail-panel" aria-live="polite">
+      <div class="panel-tabs" role="tablist" aria-label="Navigasi panel">
+        <button id="tabDetail" class="tab-btn active" type="button" role="tab" aria-selected="true">
+          Detail Tokoh
+        </button>
+        <button id="tabTimeline" class="tab-btn" type="button" role="tab" aria-selected="false">
+          Timeline Novel
+        </button>
+      </div>
+
+      <div id="detailContent" class="tab-pane active">
+        <div class="empty-state">
+          <h2>Pilih salah satu tokoh</h2>
+          <p>Klik simpul pada graf atau cari nama di atas untuk membaca latar belakang, status, perkembangan cerita, serta daftar hubungannya dengan tokoh lain.</p>
+        </div>
+      </div>
+
+      <div id="timelineContent" class="tab-pane" hidden>
+        <p class="timeline-intro">
+          Urutan peristiwa utama di Dublin, Irlandia saat situasi politik merosot ke konflik terbuka. Klik salah satu peristiwa untuk menyorot tokoh-tokoh yang terlibat langsung di peta jaringan.
+        </p>
+        <ol id="timelineList" class="timeline-list"></ol>
       </div>
     </aside>
   </main>
