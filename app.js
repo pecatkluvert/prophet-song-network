@@ -23,13 +23,14 @@
   let query = "";
 
   const viewport = svg.append("g");
+  const groupLayer = viewport.append("g");
   const linkLayer = viewport.append("g");
   const linkLabelLayer = viewport.append("g");
   const nodeLayer = viewport.append("g");
   const nodeLabelLayer = viewport.append("g");
 
   const zoom = d3.zoom()
-    .scaleExtent([0.45, 2.8])
+    .scaleExtent([0.4, 2.8])
     .on("zoom", (event) => {
       viewport.attr("transform", event.transform);
     });
@@ -43,6 +44,48 @@
 
   function getFactionInfo(factionId) {
     return factionMap.get(factionId) || { label: factionId || "Lainnya", color: fallbackColor };
+  }
+
+  function endpointId(endpoint) {
+    return typeof endpoint === "object" && endpoint !== null ? endpoint.id : endpoint;
+  }
+
+  // Menghitung titik pusat (anchor) setiap grup agar membentuk klaster terpisah
+  function buildClusterCenters(w, h) {
+    const centers = new Map();
+    const cx = w / 2;
+    const cy = h / 2;
+    const radiusX = Math.min(w * 0.31, 300);
+    const radiusY = Math.min(h * 0.31, 220);
+
+    // Keluarga inti ditaruh di tengah agar jadi pusat jaringan
+    const nonCore = factions.filter((f) => f.id !== "keluarga-inti");
+    if (factionMap.has("keluarga-inti")) {
+      centers.set("keluarga-inti", { x: cx, y: cy });
+    }
+
+    nonCore.forEach((faction, idx) => {
+      const angle = (idx / Math.max(nonCore.length, 1)) * Math.PI * 2 - Math.PI / 2;
+      centers.set(faction.id, {
+        x: cx + Math.cos(angle) * radiusX,
+        y: cy + Math.sin(angle) * radiusY
+      });
+    });
+
+    return centers;
+  }
+
+  let { width, height } = getSize();
+  let clusterCenters = buildClusterCenters(width, height);
+
+  function getClusterCenter(factionId) {
+    return clusterCenters.get(factionId) || { x: width / 2, y: height / 2 };
+  }
+
+  function isSameFactionLink(l) {
+    const s = nodeMap.get(endpointId(l.source));
+    const t = nodeMap.get(endpointId(l.target));
+    return s && t && s.faction === t.faction;
   }
 
   function renderFilterChips() {
@@ -65,10 +108,6 @@
     });
   }
 
-  function endpointId(endpoint) {
-    return typeof endpoint === "object" && endpoint !== null ? endpoint.id : endpoint;
-  }
-
   function isNodeVisible(node) {
     if (!node) return false;
     if (factions.length > 0 && !activeFactions.has(node.faction)) return false;
@@ -77,12 +116,45 @@
     return haystack.includes(query);
   }
 
-  const { width, height } = getSize();
+  // Simulasi D3 dengan gaya tarik ke klaster masing-masing grup
   const simulation = d3.forceSimulation(nodes)
-    .force("link", d3.forceLink(links).id((d) => d.id).distance(108).strength(0.55))
-    .force("charge", d3.forceManyBody().strength(-330))
-    .force("center", d3.forceCenter(width / 2, height / 2))
-    .force("collide", d3.forceCollide().radius((d) => (d.importance || 12) + 16));
+    .force(
+      "link",
+      d3.forceLink(links)
+        .id((d) => d.id)
+        .distance((l) => (isSameFactionLink(l) ? 72 : 165))
+        .strength((l) => (isSameFactionLink(l) ? 0.65 : 0.14))
+    )
+    .force("charge", d3.forceManyBody().strength(-240))
+    .force("x", d3.forceX((d) => getClusterCenter(d.faction).x).strength(0.28))
+    .force("y", d3.forceY((d) => getClusterCenter(d.faction).y).strength(0.28))
+    .force("collide", d3.forceCollide().radius((d) => (d.importance || 12) + 18));
+
+  // Lingkaran latar & label nama kelompok (klaster)
+  const groupHulls = groupLayer
+    .selectAll("g.cluster-group")
+    .data(factions)
+    .join("g")
+    .attr("class", "cluster-group");
+
+  const groupCircles = groupHulls
+    .append("circle")
+    .attr("fill", (d) => d.color || fallbackColor)
+    .attr("fill-opacity", 0.06)
+    .attr("stroke", (d) => d.color || fallbackColor)
+    .attr("stroke-opacity", 0.28)
+    .attr("stroke-width", 1.2)
+    .attr("stroke-dasharray", "5,4");
+
+  const groupLabels = groupHulls
+    .append("text")
+    .attr("text-anchor", "middle")
+    .attr("fill", (d) => d.color || fallbackColor)
+    .attr("font-size", "11px")
+    .attr("font-weight", "600")
+    .attr("opacity", 0.85)
+    .style("pointer-events", "none")
+    .text((d) => d.label);
 
   const linkEls = linkLayer
     .selectAll("line")
@@ -153,6 +225,8 @@
         if (t === selectedId) connected.add(s);
       });
     }
+
+    groupHulls.attr("opacity", (f) => (activeFactions.has(f.id) ? 1 : 0.12));
 
     nodeEls
       .attr("opacity", (d) => {
@@ -289,6 +363,29 @@
     detailPanel.append(badges, title, role, sumTitle, sumCopy, arcTitle, arcCopy, relTitle, list);
   }
 
+  // Memperbarui posisi lingkaran & label grup mengikuti posisi rata-rata anggotanya
+  function updateClusterVisuals() {
+    groupHulls.each(function (faction) {
+      const members = nodes.filter((n) => n.faction === faction.id && Number.isFinite(n.x) && Number.isFinite(n.y));
+      if (members.length === 0) return;
+
+      const avgX = d3.mean(members, (d) => d.x);
+      const avgY = d3.mean(members, (d) => d.y);
+      const maxDist = d3.max(members, (d) => Math.hypot(d.x - avgX, d.y - avgY) + (d.importance || 12)) || 40;
+      const radius = maxDist + 24;
+
+      const g = d3.select(this);
+      g.select("circle")
+        .attr("cx", avgX)
+        .attr("cy", avgY)
+        .attr("r", radius);
+
+      g.select("text")
+        .attr("x", avgX)
+        .attr("y", avgY - radius - 8);
+    });
+  }
+
   simulation.on("tick", () => {
     linkEls
       .attr("x1", (d) => d.source.x)
@@ -302,6 +399,8 @@
 
     nodeEls.attr("cx", (d) => d.x).attr("cy", (d) => d.y);
     nodeLabelEls.attr("x", (d) => d.x).attr("y", (d) => d.y);
+
+    updateClusterVisuals();
   });
 
   searchInput.addEventListener("input", (event) => {
@@ -311,8 +410,15 @@
 
   resetViewBtn.addEventListener("click", () => {
     const size = getSize();
+    width = size.width;
+    height = size.height;
+    clusterCenters = buildClusterCenters(width, height);
+    simulation
+      .force("x", d3.forceX((d) => getClusterCenter(d.faction).x).strength(0.28))
+      .force("y", d3.forceY((d) => getClusterCenter(d.faction).y).strength(0.28))
+      .alpha(0.7)
+      .restart();
     svg.transition().duration(350).call(zoom.transform, d3.zoomIdentity);
-    simulation.force("center", d3.forceCenter(size.width / 2, size.height / 2)).alpha(0.6).restart();
   });
 
   renderFilterChips();
