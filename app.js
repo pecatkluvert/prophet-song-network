@@ -1,9 +1,14 @@
-
-
-
-```js
 (() => {
-  const { factions, nodes, links } = window.PROPHET_SONG_DATA;
+  const rawData = window.PROPHET_SONG_DATA || {};
+  const factions = Array.isArray(rawData.factions) ? rawData.factions : [];
+  const nodes = Array.isArray(rawData.nodes) ? rawData.nodes : [];
+  const links = Array.isArray(rawData.links) ? rawData.links : [];
+
+  if (!window.d3 || nodes.length === 0) {
+    return;
+  }
+
+  const fallbackColor = "#94a3b8";
   const factionMap = new Map(factions.map((f) => [f.id, f]));
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
 
@@ -14,7 +19,7 @@
   const detailPanel = document.getElementById("detailPanel");
 
   const activeFactions = new Set(factions.map((f) => f.id));
-  let selectedId = "eilish";
+  let selectedId = nodeMap.has("eilish") ? "eilish" : nodes[0].id;
   let query = "";
 
   const viewport = svg.append("g");
@@ -32,8 +37,12 @@
   svg.call(zoom);
 
   function getSize() {
-    const rect = svg.node().getBoundingClientRect();
-    return { width: rect.width || 900, height: rect.height || 620 };
+    const rect = svg.node()?.getBoundingClientRect();
+    return { width: rect?.width || 900, height: rect?.height || 620 };
+  }
+
+  function getFactionInfo(factionId) {
+    return factionMap.get(factionId) || { label: factionId || "Lainnya", color: fallbackColor };
   }
 
   function renderFilterChips() {
@@ -42,7 +51,7 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = `chip ${activeFactions.has(faction.id) ? "active" : ""}`;
-      btn.innerHTML = `<span class="chip-dot" style="background:${faction.color}"></span>${faction.label}`;
+      btn.innerHTML = `<span class="chip-dot" style="background:${faction.color || fallbackColor}"></span>${faction.label}`;
       btn.addEventListener("click", () => {
         if (activeFactions.has(faction.id) && activeFactions.size > 1) {
           activeFactions.delete(faction.id);
@@ -57,13 +66,14 @@
   }
 
   function endpointId(endpoint) {
-    return typeof endpoint === "object" ? endpoint.id : endpoint;
+    return typeof endpoint === "object" && endpoint !== null ? endpoint.id : endpoint;
   }
 
   function isNodeVisible(node) {
-    if (!activeFactions.has(node.faction)) return false;
+    if (!node) return false;
+    if (factions.length > 0 && !activeFactions.has(node.faction)) return false;
     if (!query) return true;
-    const haystack = `${node.name} ${node.role} ${node.status} ${node.summary}`.toLowerCase();
+    const haystack = `${node.name || ""} ${node.role || ""} ${node.status || ""} ${node.summary || ""}`.toLowerCase();
     return haystack.includes(query);
   }
 
@@ -72,7 +82,7 @@
     .force("link", d3.forceLink(links).id((d) => d.id).distance(108).strength(0.55))
     .force("charge", d3.forceManyBody().strength(-330))
     .force("center", d3.forceCenter(width / 2, height / 2))
-    .force("collide", d3.forceCollide().radius((d) => d.importance + 16));
+    .force("collide", d3.forceCollide().radius((d) => (d.importance || 12) + 16));
 
   const linkEls = linkLayer
     .selectAll("line")
@@ -87,18 +97,19 @@
     .join("text")
     .attr("class", "link-label")
     .attr("text-anchor", "middle")
-    .text((d) => d.type);
+    .text((d) => d.type || "");
 
   const nodeEls = nodeLayer
     .selectAll("circle")
     .data(nodes)
     .join("circle")
-    .attr("r", (d) => d.importance)
-    .attr("fill", (d) => factionMap.get(d.faction).color)
+    .attr("r", (d) => d.importance || 12)
+    .attr("fill", (d) => getFactionInfo(d.faction).color)
     .attr("stroke", "#0f1318")
     .attr("stroke-width", 2)
     .style("cursor", "pointer")
     .on("click", (_, d) => {
+      if (!isNodeVisible(d)) return;
       selectedId = d.id;
       renderDetail(d);
       updateHighlight();
@@ -106,11 +117,13 @@
     .call(
       d3.drag()
         .on("start", (event, d) => {
+          if (!isNodeVisible(d)) return;
           if (!event.active) simulation.alphaTarget(0.28).restart();
           d.fx = d.x;
           d.fy = d.y;
         })
         .on("drag", (event, d) => {
+          if (!isNodeVisible(d)) return;
           d.fx = event.x;
           d.fy = event.y;
         })
@@ -127,23 +140,26 @@
     .join("text")
     .attr("class", "node-label")
     .attr("text-anchor", "middle")
-    .attr("dy", (d) => d.importance + 13)
-    .text((d) => d.name);
+    .attr("dy", (d) => (d.importance || 12) + 13)
+    .text((d) => d.name || d.id);
 
   function updateHighlight() {
-    const connected = new Set([selectedId]);
-    links.forEach((l) => {
-      const s = endpointId(l.source);
-      const t = endpointId(l.target);
-      if (s === selectedId) connected.add(t);
-      if (t === selectedId) connected.add(s);
-    });
+    const connected = new Set(selectedId ? [selectedId] : []);
+    if (selectedId) {
+      links.forEach((l) => {
+        const s = endpointId(l.source);
+        const t = endpointId(l.target);
+        if (s === selectedId) connected.add(t);
+        if (t === selectedId) connected.add(s);
+      });
+    }
 
     nodeEls
       .attr("opacity", (d) => {
         if (!isNodeVisible(d)) return 0.1;
         return selectedId && !connected.has(d.id) ? 0.25 : 1;
       })
+      .style("pointer-events", (d) => (isNodeVisible(d) ? "auto" : "none"))
       .attr("stroke", (d) => (d.id === selectedId ? "#ffffff" : "#0f1318"))
       .attr("stroke-width", (d) => (d.id === selectedId ? 3.2 : 2));
 
@@ -173,49 +189,59 @@
     linkLabelEls.attr("opacity", (l) => {
       const s = endpointId(l.source);
       const t = endpointId(l.target);
+      if (!isNodeVisible(nodeMap.get(s)) || !isNodeVisible(nodeMap.get(t))) return 0;
       return s === selectedId || t === selectedId ? 1 : 0;
     });
   }
 
   function renderDetail(node) {
-    const faction = factionMap.get(node.faction);
+    if (!node) return;
+    const faction = getFactionInfo(node.faction);
     const relations = links
       .filter((l) => endpointId(l.source) === node.id || endpointId(l.target) === node.id)
       .map((l) => {
         const otherId = endpointId(l.source) === node.id ? endpointId(l.target) : endpointId(l.source);
         return { other: nodeMap.get(otherId), type: l.type, detail: l.detail };
-      });
+      })
+      .filter((item) => Boolean(item.other));
 
     detailPanel.innerHTML = "";
 
     const badges = document.createElement("div");
     badges.className = "badge-row";
-    badges.innerHTML = `
-      <span class="badge" style="border-color:${faction.color}">${faction.label}</span>
-      <span class="badge">${node.status}</span>
-    `;
+
+    const factionBadge = document.createElement("span");
+    factionBadge.className = "badge";
+    factionBadge.style.borderColor = faction.color || fallbackColor;
+    factionBadge.textContent = faction.label;
+
+    const statusBadge = document.createElement("span");
+    statusBadge.className = "badge";
+    statusBadge.textContent = node.status || "-";
+
+    badges.append(factionBadge, statusBadge);
 
     const title = document.createElement("h2");
     title.className = "char-name";
-    title.textContent = node.name;
+    title.textContent = node.name || node.id;
 
     const role = document.createElement("p");
     role.className = "char-role";
-    role.textContent = node.role;
+    role.textContent = node.role || "";
 
     const sumTitle = document.createElement("h3");
     sumTitle.className = "section-title";
     sumTitle.textContent = "Profil Singkat";
     const sumCopy = document.createElement("p");
     sumCopy.className = "detail-copy";
-    sumCopy.textContent = node.summary;
+    sumCopy.textContent = node.summary || "";
 
     const arcTitle = document.createElement("h3");
     arcTitle.className = "section-title";
     arcTitle.textContent = "Perjalanan dalam Novel";
     const arcCopy = document.createElement("p");
     arcCopy.className = "detail-copy";
-    arcCopy.textContent = node.arc;
+    arcCopy.textContent = node.arc || "";
 
     const relTitle = document.createElement("h3");
     relTitle.className = "section-title";
@@ -229,15 +255,30 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "rel-item";
-      btn.innerHTML = `
-        <div class="rel-head">
-          <span>${other.name}</span>
-          <span class="rel-tag">${type}</span>
-        </div>
-        <p class="rel-note">${detail}</p>
-      `;
+
+      const head = document.createElement("div");
+      head.className = "rel-head";
+
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = other.name || other.id;
+
+      const tagSpan = document.createElement("span");
+      tagSpan.className = "rel-tag";
+      tagSpan.textContent = type || "";
+
+      head.append(nameSpan, tagSpan);
+
+      const note = document.createElement("p");
+      note.className = "rel-note";
+      note.textContent = detail || "";
+
+      btn.append(head, note);
       btn.addEventListener("click", () => {
         selectedId = other.id;
+        if (factions.length > 0 && !activeFactions.has(other.faction)) {
+          activeFactions.add(other.faction);
+          renderFilterChips();
+        }
         renderDetail(other);
         updateHighlight();
       });
