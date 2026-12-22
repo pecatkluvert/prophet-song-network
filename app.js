@@ -3,6 +3,7 @@
   const factions = Array.isArray(rawData.factions) ? rawData.factions : [];
   const nodes = Array.isArray(rawData.nodes) ? rawData.nodes : [];
   const links = Array.isArray(rawData.links) ? rawData.links : [];
+  const timeline = Array.isArray(rawData.timeline) ? rawData.timeline : [];
 
   if (!window.d3 || nodes.length === 0) {
     return;
@@ -16,10 +17,17 @@
   const filterBar = document.getElementById("factionFilters");
   const searchInput = document.getElementById("searchInput");
   const resetViewBtn = document.getElementById("resetViewBtn");
-  const detailPanel = document.getElementById("detailPanel");
+
+  const tabDetail = document.getElementById("tabDetail");
+  const tabTimeline = document.getElementById("tabTimeline");
+  const detailContent = document.getElementById("detailContent");
+  const timelineContent = document.getElementById("timelineContent");
+  const timelineList = document.getElementById("timelineList");
 
   const activeFactions = new Set(factions.map((f) => f.id));
   let selectedId = nodeMap.has("eilish") ? "eilish" : nodes[0].id;
+  let activeTimelineId = null;
+  let timelineHighlightSet = new Set();
   let query = "";
 
   const viewport = svg.append("g");
@@ -50,7 +58,6 @@
     return typeof endpoint === "object" && endpoint !== null ? endpoint.id : endpoint;
   }
 
-  // Menghitung titik pusat (anchor) setiap grup agar membentuk klaster terpisah
   function buildClusterCenters(w, h) {
     const centers = new Map();
     const cx = w / 2;
@@ -58,7 +65,6 @@
     const radiusX = Math.min(w * 0.31, 300);
     const radiusY = Math.min(h * 0.31, 220);
 
-    // Keluarga inti ditaruh di tengah agar jadi pusat jaringan
     const nonCore = factions.filter((f) => f.id !== "keluarga-inti");
     if (factionMap.has("keluarga-inti")) {
       centers.set("keluarga-inti", { x: cx, y: cy });
@@ -88,7 +94,28 @@
     return s && t && s.faction === t.faction;
   }
 
+  function switchTab(tab) {
+    const isDetail = tab === "detail";
+    tabDetail?.classList.toggle("active", isDetail);
+    tabDetail?.setAttribute("aria-selected", String(isDetail));
+    tabTimeline?.classList.toggle("active", !isDetail);
+    tabTimeline?.setAttribute("aria-selected", String(!isDetail));
+
+    if (detailContent) {
+      detailContent.hidden = !isDetail;
+      detailContent.classList.toggle("active", isDetail);
+    }
+    if (timelineContent) {
+      timelineContent.hidden = isDetail;
+      timelineContent.classList.toggle("active", !isDetail);
+    }
+  }
+
+  tabDetail?.addEventListener("click", () => switchTab("detail"));
+  tabTimeline?.addEventListener("click", () => switchTab("timeline"));
+
   function renderFilterChips() {
+    if (!filterBar) return;
     filterBar.innerHTML = "";
     factions.forEach((faction) => {
       const btn = document.createElement("button");
@@ -116,28 +143,26 @@
     return haystack.includes(query);
   }
 
-  // Simulasi D3 dengan gaya tarik ke klaster masing-masing grup
   const simulation = d3.forceSimulation(nodes)
     .force(
       "link",
       d3.forceLink(links)
         .id((d) => d.id)
-        .distance((l) => (isSameFactionLink(l) ? 72 : 165))
+        .distance((l) => (isSameFactionLink(l) ? 74 : 165))
         .strength((l) => (isSameFactionLink(l) ? 0.65 : 0.14))
     )
-    .force("charge", d3.forceManyBody().strength(-240))
+    .force("charge", d3.forceManyBody().strength(-250))
     .force("x", d3.forceX((d) => getClusterCenter(d.faction).x).strength(0.28))
     .force("y", d3.forceY((d) => getClusterCenter(d.faction).y).strength(0.28))
     .force("collide", d3.forceCollide().radius((d) => (d.importance || 12) + 18));
 
-  // Lingkaran latar & label nama kelompok (klaster)
   const groupHulls = groupLayer
     .selectAll("g.cluster-group")
     .data(factions)
     .join("g")
     .attr("class", "cluster-group");
 
-  const groupCircles = groupHulls
+  groupHulls
     .append("circle")
     .attr("fill", (d) => d.color || fallbackColor)
     .attr("fill-opacity", 0.06)
@@ -146,7 +171,7 @@
     .attr("stroke-width", 1.2)
     .attr("stroke-dasharray", "5,4");
 
-  const groupLabels = groupHulls
+  groupHulls
     .append("text")
     .attr("text-anchor", "middle")
     .attr("fill", (d) => d.color || fallbackColor)
@@ -182,8 +207,12 @@
     .style("cursor", "pointer")
     .on("click", (_, d) => {
       if (!isNodeVisible(d)) return;
+      activeTimelineId = null;
+      timelineHighlightSet.clear();
       selectedId = d.id;
+      renderTimeline();
       renderDetail(d);
+      switchTab("detail");
       updateHighlight();
     })
     .call(
@@ -216,8 +245,13 @@
     .text((d) => d.name || d.id);
 
   function updateHighlight() {
-    const connected = new Set(selectedId ? [selectedId] : []);
-    if (selectedId) {
+    const isTimelineMode = activeTimelineId !== null && timelineHighlightSet.size > 0;
+    const connected = new Set();
+
+    if (isTimelineMode) {
+      timelineHighlightSet.forEach((id) => connected.add(id));
+    } else if (selectedId) {
+      connected.add(selectedId);
       links.forEach((l) => {
         const s = endpointId(l.source);
         const t = endpointId(l.target);
@@ -231,32 +265,47 @@
     nodeEls
       .attr("opacity", (d) => {
         if (!isNodeVisible(d)) return 0.1;
-        return selectedId && !connected.has(d.id) ? 0.25 : 1;
+        return connected.size > 0 && !connected.has(d.id) ? 0.2 : 1;
       })
       .style("pointer-events", (d) => (isNodeVisible(d) ? "auto" : "none"))
-      .attr("stroke", (d) => (d.id === selectedId ? "#ffffff" : "#0f1318"))
-      .attr("stroke-width", (d) => (d.id === selectedId ? 3.2 : 2));
+      .attr("stroke", (d) => {
+        if (isTimelineMode && timelineHighlightSet.has(d.id)) return "#fbbf24";
+        return d.id === selectedId && !isTimelineMode ? "#ffffff" : "#0f1318";
+      })
+      .attr("stroke-width", (d) => {
+        if (isTimelineMode && timelineHighlightSet.has(d.id)) return 3.2;
+        return d.id === selectedId && !isTimelineMode ? 3.2 : 2;
+      });
 
     nodeLabelEls.attr("opacity", (d) => {
       if (!isNodeVisible(d)) return 0.1;
-      return selectedId && !connected.has(d.id) ? 0.22 : 1;
+      return connected.size > 0 && !connected.has(d.id) ? 0.2 : 1;
     });
 
     linkEls
       .attr("stroke", (l) => {
         const s = endpointId(l.source);
         const t = endpointId(l.target);
+        if (isTimelineMode) {
+          return timelineHighlightSet.has(s) && timelineHighlightSet.has(t) ? "#fbbf24" : "#475569";
+        }
         return s === selectedId || t === selectedId ? "#f8fafc" : "#475569";
       })
       .attr("stroke-opacity", (l) => {
         const s = endpointId(l.source);
         const t = endpointId(l.target);
         if (!isNodeVisible(nodeMap.get(s)) || !isNodeVisible(nodeMap.get(t))) return 0.05;
+        if (isTimelineMode) {
+          return timelineHighlightSet.has(s) && timelineHighlightSet.has(t) ? 0.9 : 0.12;
+        }
         return s === selectedId || t === selectedId ? 0.95 : 0.22;
       })
       .attr("stroke-width", (l) => {
         const s = endpointId(l.source);
         const t = endpointId(l.target);
+        if (isTimelineMode) {
+          return timelineHighlightSet.has(s) && timelineHighlightSet.has(t) ? 2.4 : 1.2;
+        }
         return s === selectedId || t === selectedId ? 2.4 : 1.3;
       });
 
@@ -264,12 +313,15 @@
       const s = endpointId(l.source);
       const t = endpointId(l.target);
       if (!isNodeVisible(nodeMap.get(s)) || !isNodeVisible(nodeMap.get(t))) return 0;
+      if (isTimelineMode) {
+        return timelineHighlightSet.has(s) && timelineHighlightSet.has(t) ? 1 : 0;
+      }
       return s === selectedId || t === selectedId ? 1 : 0;
     });
   }
 
   function renderDetail(node) {
-    if (!node) return;
+    if (!node || !detailContent) return;
     const faction = getFactionInfo(node.faction);
     const relations = links
       .filter((l) => endpointId(l.source) === node.id || endpointId(l.target) === node.id)
@@ -279,7 +331,7 @@
       })
       .filter((item) => Boolean(item.other));
 
-    detailPanel.innerHTML = "";
+    detailContent.innerHTML = "";
 
     const badges = document.createElement("div");
     badges.className = "badge-row";
@@ -348,11 +400,14 @@
 
       btn.append(head, note);
       btn.addEventListener("click", () => {
+        activeTimelineId = null;
+        timelineHighlightSet.clear();
         selectedId = other.id;
         if (factions.length > 0 && !activeFactions.has(other.faction)) {
           activeFactions.add(other.faction);
           renderFilterChips();
         }
+        renderTimeline();
         renderDetail(other);
         updateHighlight();
       });
@@ -360,10 +415,66 @@
       list.appendChild(li);
     });
 
-    detailPanel.append(badges, title, role, sumTitle, sumCopy, arcTitle, arcCopy, relTitle, list);
+    detailContent.append(badges, title, role, sumTitle, sumCopy, arcTitle, arcCopy, relTitle, list);
   }
 
-  // Memperbarui posisi lingkaran & label grup mengikuti posisi rata-rata anggotanya
+  function renderTimeline() {
+    if (!timelineList) return;
+    timelineList.innerHTML = "";
+    timeline.forEach((ev) => {
+      const li = document.createElement("li");
+      li.className = `timeline-item ${activeTimelineId === ev.id ? "active" : ""}`;
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "timeline-card";
+
+      const meta = document.createElement("div");
+      meta.className = "timeline-meta";
+      meta.innerHTML = `<span>${ev.period}</span><span class="timeline-part">${ev.part}</span>`;
+
+      const title = document.createElement("h3");
+      title.className = "timeline-title";
+      title.textContent = ev.title;
+
+      const desc = document.createElement("p");
+      desc.className = "timeline-desc";
+      desc.textContent = ev.desc;
+
+      const tags = document.createElement("div");
+      tags.className = "timeline-chars";
+      (ev.characters || []).forEach((cid) => {
+        const node = nodeMap.get(cid);
+        if (!node) return;
+        const span = document.createElement("span");
+        span.className = "mini-tag";
+        span.textContent = node.name.split(" ")[0];
+        tags.appendChild(span);
+      });
+
+      btn.append(meta, title, desc, tags);
+      btn.addEventListener("click", () => {
+        if (activeTimelineId === ev.id) {
+          activeTimelineId = null;
+          timelineHighlightSet.clear();
+        } else {
+          activeTimelineId = ev.id;
+          timelineHighlightSet = new Set(ev.characters || []);
+          timelineHighlightSet.forEach((cid) => {
+            const node = nodeMap.get(cid);
+            if (node) activeFactions.add(node.faction);
+          });
+          renderFilterChips();
+        }
+        renderTimeline();
+        updateHighlight();
+      });
+
+      li.appendChild(btn);
+      timelineList.appendChild(li);
+    });
+  }
+
   function updateClusterVisuals() {
     groupHulls.each(function (faction) {
       const members = nodes.filter((n) => n.faction === faction.id && Number.isFinite(n.x) && Number.isFinite(n.y));
@@ -403,12 +514,15 @@
     updateClusterVisuals();
   });
 
-  searchInput.addEventListener("input", (event) => {
+  searchInput?.addEventListener("input", (event) => {
     query = event.target.value.trim().toLowerCase();
     updateHighlight();
   });
 
-  resetViewBtn.addEventListener("click", () => {
+  resetViewBtn?.addEventListener("click", () => {
+    activeTimelineId = null;
+    timelineHighlightSet.clear();
+    renderTimeline();
     const size = getSize();
     width = size.width;
     height = size.height;
@@ -419,9 +533,11 @@
       .alpha(0.7)
       .restart();
     svg.transition().duration(350).call(zoom.transform, d3.zoomIdentity);
+    updateHighlight();
   });
 
   renderFilterChips();
   renderDetail(nodeMap.get(selectedId));
+  renderTimeline();
   updateHighlight();
 })();
