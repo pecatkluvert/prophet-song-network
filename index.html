@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Jaringan Karakter — Prophet Song (Paul Lynch)</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Prophet Song — Peta Jaringan Karakter</h1>
+      <p>Visualisasi relasi 29 tokoh dalam novel karya Paul Lynch (2023)</p>
+    </div>
+    <div class="controls">
+      <input
+        id="searchInput"
+        type="search"
+        placeholder="Cari nama, peran, atau status..."
+        aria-label="Cari karakter"
+      />
+      <button id="resetViewBtn" type="button">Reset Posisi</button>
+    </div>
+  </header>
+
+  <nav id="factionFilters" class="filter-bar" aria-label="Filter faksi"></nav>
+
+  <main class="workspace">
+    <section class="graph-stage" aria-label="Graf jaringan karakter">
+      <svg id="networkSvg" role="img" aria-label="Graf interaktif relasi tokoh Prophet Song"></svg>
+      <div class="hint">
+        Seret simpul untuk mengatur posisi · Gulir untuk zoom · Klik tokoh untuk melihat detail dan relasi langsung
+      </div>
+    </section>
+
+    <aside id="detailPanel" class="detail-panel" aria-live="polite">
+      <div class="empty-state">
+        <h2>Pilih salah satu tokoh</h2>
+        <p>Klik simpul pada graf atau cari nama di atas untuk membaca latar belakang, status, perkembangan cerita, serta daftar hubungannya dengan tokoh lain.</p>
+      </div>
+    </aside>
+  </main>
+
+  <script src="https://jsdelivr.net"></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

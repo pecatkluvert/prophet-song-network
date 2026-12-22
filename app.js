@@ -1,0 +1,280 @@
+
+
+
+```js
+(() => {
+  const { factions, nodes, links } = window.PROPHET_SONG_DATA;
+  const factionMap = new Map(factions.map((f) => [f.id, f]));
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+
+  const svg = d3.select("#networkSvg");
+  const filterBar = document.getElementById("factionFilters");
+  const searchInput = document.getElementById("searchInput");
+  const resetViewBtn = document.getElementById("resetViewBtn");
+  const detailPanel = document.getElementById("detailPanel");
+
+  const activeFactions = new Set(factions.map((f) => f.id));
+  let selectedId = "eilish";
+  let query = "";
+
+  const viewport = svg.append("g");
+  const linkLayer = viewport.append("g");
+  const linkLabelLayer = viewport.append("g");
+  const nodeLayer = viewport.append("g");
+  const nodeLabelLayer = viewport.append("g");
+
+  const zoom = d3.zoom()
+    .scaleExtent([0.45, 2.8])
+    .on("zoom", (event) => {
+      viewport.attr("transform", event.transform);
+    });
+
+  svg.call(zoom);
+
+  function getSize() {
+    const rect = svg.node().getBoundingClientRect();
+    return { width: rect.width || 900, height: rect.height || 620 };
+  }
+
+  function renderFilterChips() {
+    filterBar.innerHTML = "";
+    factions.forEach((faction) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `chip ${activeFactions.has(faction.id) ? "active" : ""}`;
+      btn.innerHTML = `<span class="chip-dot" style="background:${faction.color}"></span>${faction.label}`;
+      btn.addEventListener("click", () => {
+        if (activeFactions.has(faction.id) && activeFactions.size > 1) {
+          activeFactions.delete(faction.id);
+        } else {
+          activeFactions.add(faction.id);
+        }
+        renderFilterChips();
+        updateHighlight();
+      });
+      filterBar.appendChild(btn);
+    });
+  }
+
+  function endpointId(endpoint) {
+    return typeof endpoint === "object" ? endpoint.id : endpoint;
+  }
+
+  function isNodeVisible(node) {
+    if (!activeFactions.has(node.faction)) return false;
+    if (!query) return true;
+    const haystack = `${node.name} ${node.role} ${node.status} ${node.summary}`.toLowerCase();
+    return haystack.includes(query);
+  }
+
+  const { width, height } = getSize();
+  const simulation = d3.forceSimulation(nodes)
+    .force("link", d3.forceLink(links).id((d) => d.id).distance(108).strength(0.55))
+    .force("charge", d3.forceManyBody().strength(-330))
+    .force("center", d3.forceCenter(width / 2, height / 2))
+    .force("collide", d3.forceCollide().radius((d) => d.importance + 16));
+
+  const linkEls = linkLayer
+    .selectAll("line")
+    .data(links)
+    .join("line")
+    .attr("stroke", "#475569")
+    .attr("stroke-width", 1.5);
+
+  const linkLabelEls = linkLabelLayer
+    .selectAll("text")
+    .data(links)
+    .join("text")
+    .attr("class", "link-label")
+    .attr("text-anchor", "middle")
+    .text((d) => d.type);
+
+  const nodeEls = nodeLayer
+    .selectAll("circle")
+    .data(nodes)
+    .join("circle")
+    .attr("r", (d) => d.importance)
+    .attr("fill", (d) => factionMap.get(d.faction).color)
+    .attr("stroke", "#0f1318")
+    .attr("stroke-width", 2)
+    .style("cursor", "pointer")
+    .on("click", (_, d) => {
+      selectedId = d.id;
+      renderDetail(d);
+      updateHighlight();
+    })
+    .call(
+      d3.drag()
+        .on("start", (event, d) => {
+          if (!event.active) simulation.alphaTarget(0.28).restart();
+          d.fx = d.x;
+          d.fy = d.y;
+        })
+        .on("drag", (event, d) => {
+          d.fx = event.x;
+          d.fy = event.y;
+        })
+        .on("end", (event, d) => {
+          if (!event.active) simulation.alphaTarget(0);
+          d.fx = null;
+          d.fy = null;
+        })
+    );
+
+  const nodeLabelEls = nodeLabelLayer
+    .selectAll("text")
+    .data(nodes)
+    .join("text")
+    .attr("class", "node-label")
+    .attr("text-anchor", "middle")
+    .attr("dy", (d) => d.importance + 13)
+    .text((d) => d.name);
+
+  function updateHighlight() {
+    const connected = new Set([selectedId]);
+    links.forEach((l) => {
+      const s = endpointId(l.source);
+      const t = endpointId(l.target);
+      if (s === selectedId) connected.add(t);
+      if (t === selectedId) connected.add(s);
+    });
+
+    nodeEls
+      .attr("opacity", (d) => {
+        if (!isNodeVisible(d)) return 0.1;
+        return selectedId && !connected.has(d.id) ? 0.25 : 1;
+      })
+      .attr("stroke", (d) => (d.id === selectedId ? "#ffffff" : "#0f1318"))
+      .attr("stroke-width", (d) => (d.id === selectedId ? 3.2 : 2));
+
+    nodeLabelEls.attr("opacity", (d) => {
+      if (!isNodeVisible(d)) return 0.1;
+      return selectedId && !connected.has(d.id) ? 0.22 : 1;
+    });
+
+    linkEls
+      .attr("stroke", (l) => {
+        const s = endpointId(l.source);
+        const t = endpointId(l.target);
+        return s === selectedId || t === selectedId ? "#f8fafc" : "#475569";
+      })
+      .attr("stroke-opacity", (l) => {
+        const s = endpointId(l.source);
+        const t = endpointId(l.target);
+        if (!isNodeVisible(nodeMap.get(s)) || !isNodeVisible(nodeMap.get(t))) return 0.05;
+        return s === selectedId || t === selectedId ? 0.95 : 0.22;
+      })
+      .attr("stroke-width", (l) => {
+        const s = endpointId(l.source);
+        const t = endpointId(l.target);
+        return s === selectedId || t === selectedId ? 2.4 : 1.3;
+      });
+
+    linkLabelEls.attr("opacity", (l) => {
+      const s = endpointId(l.source);
+      const t = endpointId(l.target);
+      return s === selectedId || t === selectedId ? 1 : 0;
+    });
+  }
+
+  function renderDetail(node) {
+    const faction = factionMap.get(node.faction);
+    const relations = links
+      .filter((l) => endpointId(l.source) === node.id || endpointId(l.target) === node.id)
+      .map((l) => {
+        const otherId = endpointId(l.source) === node.id ? endpointId(l.target) : endpointId(l.source);
+        return { other: nodeMap.get(otherId), type: l.type, detail: l.detail };
+      });
+
+    detailPanel.innerHTML = "";
+
+    const badges = document.createElement("div");
+    badges.className = "badge-row";
+    badges.innerHTML = `
+      <span class="badge" style="border-color:${faction.color}">${faction.label}</span>
+      <span class="badge">${node.status}</span>
+    `;
+
+    const title = document.createElement("h2");
+    title.className = "char-name";
+    title.textContent = node.name;
+
+    const role = document.createElement("p");
+    role.className = "char-role";
+    role.textContent = node.role;
+
+    const sumTitle = document.createElement("h3");
+    sumTitle.className = "section-title";
+    sumTitle.textContent = "Profil Singkat";
+    const sumCopy = document.createElement("p");
+    sumCopy.className = "detail-copy";
+    sumCopy.textContent = node.summary;
+
+    const arcTitle = document.createElement("h3");
+    arcTitle.className = "section-title";
+    arcTitle.textContent = "Perjalanan dalam Novel";
+    const arcCopy = document.createElement("p");
+    arcCopy.className = "detail-copy";
+    arcCopy.textContent = node.arc;
+
+    const relTitle = document.createElement("h3");
+    relTitle.className = "section-title";
+    relTitle.textContent = `Relasi Langsung (${relations.length})`;
+
+    const list = document.createElement("ul");
+    list.className = "rel-list";
+
+    relations.forEach(({ other, type, detail }) => {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "rel-item";
+      btn.innerHTML = `
+        <div class="rel-head">
+          <span>${other.name}</span>
+          <span class="rel-tag">${type}</span>
+        </div>
+        <p class="rel-note">${detail}</p>
+      `;
+      btn.addEventListener("click", () => {
+        selectedId = other.id;
+        renderDetail(other);
+        updateHighlight();
+      });
+      li.appendChild(btn);
+      list.appendChild(li);
+    });
+
+    detailPanel.append(badges, title, role, sumTitle, sumCopy, arcTitle, arcCopy, relTitle, list);
+  }
+
+  simulation.on("tick", () => {
+    linkEls
+      .attr("x1", (d) => d.source.x)
+      .attr("y1", (d) => d.source.y)
+      .attr("x2", (d) => d.target.x)
+      .attr("y2", (d) => d.target.y);
+
+    linkLabelEls
+      .attr("x", (d) => (d.source.x + d.target.x) / 2)
+      .attr("y", (d) => (d.source.y + d.target.y) / 2);
+
+    nodeEls.attr("cx", (d) => d.x).attr("cy", (d) => d.y);
+    nodeLabelEls.attr("x", (d) => d.x).attr("y", (d) => d.y);
+  });
+
+  searchInput.addEventListener("input", (event) => {
+    query = event.target.value.trim().toLowerCase();
+    updateHighlight();
+  });
+
+  resetViewBtn.addEventListener("click", () => {
+    const size = getSize();
+    svg.transition().duration(350).call(zoom.transform, d3.zoomIdentity);
+    simulation.force("center", d3.forceCenter(size.width / 2, size.height / 2)).alpha(0.6).restart();
+  });
+
+  renderFilterChips();
+  renderDetail(nodeMap.get(selectedId));
+  updateHighlight();
+})();
